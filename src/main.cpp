@@ -1,11 +1,21 @@
 /*
-  ThingBot Telemetrix Arduino Library
+  ThingBot Telemetrix Arduino — Telemetrix serial protocol entry point.
   Copyright (c) 2026 ThingEdu. All rights reserved.
-  Based on Telemetrix4Arduino Library (Alan Yorinks)
+  Based on Telemetrix4Arduino Library (Alan Yorinks).
+
+  ThingBot-specific hardware operations (DC, servo, buzzer, LED) live in
+  the companion library at lib/ThingBotTelemetrixArduino/. This file
+  contains only:
+    * Telemetrix command parsing + serial loop.
+    * Generic GPIO read/write/setPinMode/are_you_there.
+    * DHT temperature/humidity sensor scanning.
+    * Wrappers that decode command_buffer and dispatch to the lib.
 */
 
 #include <Arduino.h>
 #include <DHT.h>
+
+#include "ThingBotTelemetrixArduino.h"
 
 #define ARDUINO_ID 1
 
@@ -23,25 +33,14 @@
 #endif
 
 #ifdef DHT_ENABLED
-// DHT config
 #define DHT_PIN_MODE 0x11
 #define DHT_TYPE_11 11
 #define DHT_TYPE_22 22
 #endif
 
+// ── ThingBot library instance ──
 #ifdef THINGBOT_EXTENDED
-#include <Adafruit_PWMServoDriver.h>
-
-#define M1 1
-#define M2 2
-#define M3 3
-#define M4 4
-
-#define S1 1
-#define S2 2
-#define S3 3
-#define S4 4
-#define S5 5
+static ThingBotTelemetrixArduino thingbot;
 #endif
 
 // Command index (matches command_table index)
@@ -59,32 +58,18 @@
 #define LED_WRITE 10
 
 extern void serial_loopback();
-
 extern void set_pin_mode();
-
 extern void digital_write();
-
 extern void digital_read();
-
 extern void analog_write();
-
 extern void analog_read();
-
 extern void are_you_there();
 
 #ifdef THINGBOT_EXTENDED
 extern void control_dc();
-
 extern void control_servo();
-
 extern void control_buzzer();
-
 extern void control_led();
-
-// PWM helper functions
-extern uint16_t map_speed_to_pwm(int value);
-extern uint16_t map_angle_to_pwm(int angle);
-extern void setup_pwm_driver();
 #endif
 
 // Report types
@@ -103,7 +88,7 @@ struct command_descriptor {
 
 command_descriptor command_table[] = {
     &serial_loopback,       // 0
-    &set_pin_mode,          // 1...
+    &set_pin_mode,          // 1
     &digital_write,
     &digital_read,
     &analog_write,
@@ -149,18 +134,15 @@ void get_next_command() {
     // get the command byte
     command = (byte)Serial.read();
 
-    // send_debug_info(packet_length, command);
     command_entry = command_table[command];
 
     if (packet_length > 1) {
         // get the data for that command
         for (int i = 0; i < packet_length - 1; i++) {
-        // need this delay or data read is not correct
-        while (not Serial.available()) {
-            delay(1);
-        }
-        command_buffer[i] = (byte)Serial.read();
-        // send_debug_info(i, command_buffer[i]);
+            while (not Serial.available()) {
+                delay(1);
+            }
+            command_buffer[i] = (byte)Serial.read();
         }
     }
     // call the command function
@@ -170,18 +152,18 @@ void get_next_command() {
 #define MAX_DIGITAL_PINS_SUPPORTED 100
 #define MAX_ANALOG_PINS_SUPPORTED 16
 
-unsigned long current_millis;   // for analog input loop
-unsigned long analog_previous_millis = 0;  // for analog input loop
-unsigned long dht_previous_millis = 0;  // for DHT read loop
+unsigned long current_millis;
+unsigned long analog_previous_millis = 0;
+unsigned long dht_previous_millis = 0;
 uint8_t analog_sampling_interval = 19;
-uint16_t dht_read_interval = 3000; // milliseconds for accurate DHT readings
+uint16_t dht_read_interval = 3000;  // milliseconds for accurate DHT readings
 
 struct pin_descriptor {
     byte pin_number;
     byte pin_mode;
-    bool reporting_enabled;  // If true, then send reports if an input pin
-    int last_value;          // Last value read for input mode
-    int differential;        // Differential value for analog pins
+    bool reporting_enabled;
+    int last_value;
+    int differential;
 };
 #define AT_MODE_NOT_SET 0xFF
 pin_descriptor the_digital_pins[MAX_DIGITAL_PINS_SUPPORTED];
@@ -194,32 +176,7 @@ struct dht_sensor {
 };
 dht_sensor dht_sensors[MAX_DIGITAL_PINS_SUPPORTED];
 
-// PCA9685 PWM Servo Driver
-#ifdef THINGBOT_EXTENDED
-Adafruit_PWMServoDriver pwm = Adafruit_PWMServoDriver();
-
-// Pin definitions
-#define M1_A 2
-#define M1_B 3
-#define M2_A 4
-#define M2_B 5
-#define M3_A 7
-#define M3_B 8
-#define M4_A 1
-#define M4_B 0
-
-#define SERVO_1 12
-#define SERVO_2 11
-#define SERVO_3 10
-#define SERVO_4 9
-#define SERVO_5 8
-
-#define BUZZER 14
-#define LED_1 15
-#define LED_2 13
-
-#define SW 3 // ESP32 C3 GPIO
-#endif
+// ── Generic Telemetrix command handlers ──
 
 void serial_loopback() {
     byte loop_back_buffer[3] = {2, (byte)SERIAL_LOOP_BACK, command_buffer[0] };
@@ -263,195 +220,74 @@ void set_pin_mode() {
 }
 
 void digital_write() {
-    byte pin;
-    byte value;
-    pin = command_buffer[0];
-    value = command_buffer[1];
+    byte pin = command_buffer[0];
+    byte value = command_buffer[1];
     digitalWrite(pin, value);
-    // send_debug_info(DIGITAL_REPORT, value);
 }
 
 void analog_write() {
-    // command_buffer[0] = PIN, command_buffer[1] = value_msb,
-    // command_buffer[2] = value_lsb
-    byte pin;  // command_buffer[0]
-    unsigned int value;
-
-    pin = command_buffer[0];
-
-    value = (command_buffer[1] << 8) + command_buffer[2];
+    byte pin = command_buffer[0];
+    unsigned int value = (command_buffer[1] << 8) + command_buffer[2];
     analogWrite(pin, value);
 }
 
 void digital_read() {
-    byte pin;
-    byte value;
-    pin = command_buffer[0];
-    value = digitalRead(pin);
-    // send_debug_info(DIGITAL_REPORT, value);
+    byte pin = command_buffer[0];
+    byte value = digitalRead(pin);
+    (void)value;  // result currently unused; reporting via scan loop
 }
 
 void analog_read() {
-    byte pin;
-    int value;
-    pin = command_buffer[0];
-    value = analogRead(pin);
-    // send_debug_info(ANALOG_REPORT, value);
+    byte pin = command_buffer[0];
+    int value = analogRead(pin);
+    (void)value;
 }
+
+// ── ThingBot wrappers (decode command_buffer → delegate to library) ──
 
 #ifdef THINGBOT_EXTENDED
-void setup_pwm_driver() {
-    pwm.begin();
-    pwm.setPWMFreq(60);  // Analog servos run at ~60 Hz updates
-    delay(10);
-}
-
-void setup_sw_input() {
-    pinMode(SW, INPUT_PULLUP);
-    the_digital_pins[SW].pin_mode = INPUT_PULLUP;
-    the_digital_pins[SW].reporting_enabled = true;
-}
-
 void control_dc() {
-    byte motor;
-    byte speed;
-    motor = command_buffer[0];
-    speed = command_buffer[1];
-    // send_debug_info(DC_WRITE, speed);
-    switch (motor) {
-        case M1:
-            if (speed >= 0) {
-                pwm.setPWM(M1_A, 0, map_speed_to_pwm(speed));
-                pwm.setPWM(M1_B, 0, 0);
-            } else {
-                pwm.setPWM(M1_A, 0, 0);
-                pwm.setPWM(M1_B, 0, map_speed_to_pwm(-speed));
-            }
-            break;
-        case M2:
-            if (speed >= 0) {
-                pwm.setPWM(M2_A, 0, map_speed_to_pwm(speed));
-                pwm.setPWM(M2_B, 0, 0);
-            } else {
-                pwm.setPWM(M2_A, 0, 0);
-                pwm.setPWM(M2_B, 0, map_speed_to_pwm(-speed));
-            }
-            break;
-        case M3:
-            if (speed >= 0) {
-                pwm.setPWM(M3_A, 0, map_speed_to_pwm(speed));
-                pwm.setPWM(M3_B, 0, 0);
-            } else {
-                pwm.setPWM(M3_A, 0, 0);
-                pwm.setPWM(M3_B, 0, map_speed_to_pwm(-speed));
-            }
-            break;
-        case M4:
-            if (speed >= 0) {
-                pwm.setPWM(M4_A, 0, map_speed_to_pwm(speed));
-                pwm.setPWM(M4_B, 0, 0);
-            } else {
-                pwm.setPWM(M4_A, 0, 0);
-                pwm.setPWM(M4_B, 0, map_speed_to_pwm(-speed));
-            }
-            break;
-    }
+    thingbot.controlDc(command_buffer[0], command_buffer[1]);
 }
 
 void control_servo() {
-    byte servo;
-    byte angle;
-    servo = command_buffer[0];
-    angle = command_buffer[1];
-    // send_debug_info(SERVO_WRITE, angle);
-    switch (servo) {
-        case S1:
-            pwm.setPWM(SERVO_1, 0, map_angle_to_pwm(angle));
-            break;
-        case S2:
-            pwm.setPWM(SERVO_2, 0, map_angle_to_pwm(angle));
-            break;
-        case S3:
-            pwm.setPWM(SERVO_3, 0, map_angle_to_pwm(angle));
-            break;
-        case S4:
-            pwm.setPWM(SERVO_4, 0, map_angle_to_pwm(angle));
-            break;
-        case S5:
-            pwm.setPWM(SERVO_5, 0, map_angle_to_pwm(angle));
-            break;
-    }
+    thingbot.controlServo(command_buffer[0], command_buffer[1]);
 }
 
 void control_buzzer() {
-    byte frequency;
-    frequency = command_buffer[0];
-    // send_debug_info(BUZZER_WRITE, frequency);
-    if (frequency == 0) {
-        pwm.setPWM(BUZZER, 0, 0);
-    } else {
-        pwm.setPWM(BUZZER, 0, map_speed_to_pwm(frequency));
-    }
+    thingbot.controlBuzzer(command_buffer[0]);
 }
 
 void control_led() {
-    byte led;
-    byte state;
-    led = command_buffer[0];
-    state = command_buffer[1];
-    // send_debug_info(LED_WRITE, state);
-    switch (led) {
-        case 1:
-            if (state) {
-                pwm.setPWM(LED_1, 0, map_speed_to_pwm(100));
-            } else {
-                pwm.setPWM(LED_1, 0, 0);
-            }
-            break;
-        case 2:
-            if (state) {
-                pwm.setPWM(LED_2, 0, map_speed_to_pwm(100));
-            } else {
-                pwm.setPWM(LED_2, 0, 0);
-            }
-            break;
-    }
+    thingbot.controlLed(command_buffer[0], command_buffer[1]);
 }
-
-uint16_t map_speed_to_pwm(int value) {
-    return (uint16_t)map(value, 0, 100, 0, 4095);
-}
-
-uint16_t map_angle_to_pwm(int angle) {
-    return (uint16_t)map(angle, 0, 180, 150, 600);
-}
-
 #endif
 
 void are_you_there() {
-    // send_debug_info(I_AM_HERE, ARDUINO_ID);
     byte report_message[3] = {2, I_AM_HERE, ARDUINO_ID};
     Serial.write(report_message, 3);
 }
 
-// initialize the pin data structures
-void init_pin_structures() {
-  for (byte i = 0; i < MAX_DIGITAL_PINS_SUPPORTED; i++) {
-    the_digital_pins[i].pin_number = i;
-    the_digital_pins[i].pin_mode = AT_MODE_NOT_SET;
-    the_digital_pins[i].reporting_enabled = false;
-    the_digital_pins[i].last_value = 0;
-  }
+// ── Setup ──
 
-  // establish the analog pin array
-  for (byte i = 0; i < MAX_ANALOG_PINS_SUPPORTED; i++) {
-    the_analog_pins[i].pin_number = i;
-    the_analog_pins[i].pin_mode = AT_MODE_NOT_SET;
-    the_analog_pins[i].reporting_enabled = false;
-    the_analog_pins[i].last_value = 0;
-    the_analog_pins[i].differential = 0;
-  }
+void init_pin_structures() {
+    for (byte i = 0; i < MAX_DIGITAL_PINS_SUPPORTED; i++) {
+        the_digital_pins[i].pin_number = i;
+        the_digital_pins[i].pin_mode = AT_MODE_NOT_SET;
+        the_digital_pins[i].reporting_enabled = false;
+        the_digital_pins[i].last_value = 0;
+    }
+
+    for (byte i = 0; i < MAX_ANALOG_PINS_SUPPORTED; i++) {
+        the_analog_pins[i].pin_number = i;
+        the_analog_pins[i].pin_mode = AT_MODE_NOT_SET;
+        the_analog_pins[i].reporting_enabled = false;
+        the_analog_pins[i].last_value = 0;
+        the_analog_pins[i].differential = 0;
+    }
 }
+
+// ── Scan loops ──
 
 void scan_digital_inputs() {
     byte value;
@@ -459,13 +295,13 @@ void scan_digital_inputs() {
 
     for (int i = 0; i < MAX_DIGITAL_PINS_SUPPORTED; i++) {
         #ifdef THINGBOT_EXTENDED
-        if (i == SW) {
-            // handle switch input separately
-            value = (byte) digitalRead(SW);
-            if (value != the_digital_pins[SW].last_value) {
-                the_digital_pins[SW].last_value = value;
-                input_message[1] = (byte) THINGBOT_SW_REPORT;
-                input_message[2] = (byte) SW;
+        if (i == ThingBotTelemetrixArduino::SW_PIN) {
+            // Onboard switch — report state change with dedicated report id.
+            value = (byte)digitalRead(ThingBotTelemetrixArduino::SW_PIN);
+            if (value != the_digital_pins[ThingBotTelemetrixArduino::SW_PIN].last_value) {
+                the_digital_pins[ThingBotTelemetrixArduino::SW_PIN].last_value = value;
+                input_message[1] = (byte)THINGBOT_SW_REPORT;
+                input_message[2] = (byte)ThingBotTelemetrixArduino::SW_PIN;
                 input_message[3] = value;
                 Serial.write(input_message, 4);
             }
@@ -473,19 +309,15 @@ void scan_digital_inputs() {
         }
         #endif
 
-        if (the_digital_pins[i].pin_mode == INPUT || the_digital_pins[i].pin_mode == INPUT_PULLUP) {
-            // send_debug_info(i, the_digital_pins[i].reporting_enabled);
+        if (the_digital_pins[i].pin_mode == INPUT ||
+            the_digital_pins[i].pin_mode == INPUT_PULLUP) {
             if (the_digital_pins[i].reporting_enabled) {
-                // if the value changed since last read
-                value = (byte) digitalRead(the_digital_pins[i].pin_number);
-                // send_debug_info(i, value);
+                value = (byte)digitalRead(the_digital_pins[i].pin_number);
                 if (value != the_digital_pins[i].last_value) {
                     the_digital_pins[i].last_value = value;
                     input_message[1] = DIGITAL_REPORT;
-                    input_message[2] = (byte) i;
+                    input_message[2] = (byte)i;
                     input_message[3] = value;
-                    // send_debug_info(3, value);
-
                     Serial.write(input_message, 4);
                 }
             }
@@ -503,20 +335,11 @@ void scan_analog_inputs() {
         for (int i = 0; i < MAX_ANALOG_PINS_SUPPORTED; i++) {
             if (the_analog_pins[i].pin_mode == ANALOG) {
                 if (the_analog_pins[i].reporting_enabled) {
-                    // if the value changed since last read
                     value = analogRead(the_analog_pins[i].pin_number);
-
-                    // send_debug_info(i, value);
                     if (value != the_analog_pins[i].last_value) {
-                        // check to see if the trigger_threshold was achieved
-                        // trigger_value = abs(value - the_analog_pins[i].last_value);
-
-                        // if(trigger_value > the_analog_pins[i].trigger_threshold) {
-                        // trigger value achieved, send out the report
                         the_analog_pins[i].last_value = value;
-                        // input_message[1] = the_analog_pins[i].pin_number;
-                        input_message[2] = (byte) i;
-                        input_message[3] = highByte(value); // get high order byte
+                        input_message[2] = (byte)i;
+                        input_message[3] = highByte(value);
                         input_message[4] = lowByte(value);
                         Serial.write(input_message, 5);
                         delay(1);
@@ -538,31 +361,28 @@ void scan_dht_inputs() {
             if (the_digital_pins[i].pin_mode == DHT_REPORT) {
                 h = dht_sensors[i].dht_instance->readHumidity();
                 t = dht_sensors[i].dht_instance->readTemperature();
-                
-                input_message[2] = (byte) i; // pin number
 
-                // send humidity
-                input_message[3] = highByte((int)(h * 100)); // send as integer * 100
+                input_message[2] = (byte)i;
+                input_message[3] = highByte((int)(h * 100));
                 input_message[4] = lowByte((int)(h * 100));
-
-                // send temperature
-                input_message[5] = highByte((int)(t * 100)); // send as integer * 100
+                input_message[5] = highByte((int)(t * 100));
                 input_message[6] = lowByte((int)(t * 100));
                 Serial.write(input_message, 7);
-                // send_debug_info(DHT_REPORT, (int)(t * 100));
-                // send_debug_info(DHT_REPORT, (int)(h * 100));
             }
         }
     }
-    
 }
 
 void setup() {
     Serial.begin(115200);
     init_pin_structures();
     #ifdef THINGBOT_EXTENDED
-    setup_pwm_driver();
-    setup_sw_input();
+    thingbot.begin();
+    thingbot.setupSwInput();
+    // Mark SW pin as INPUT_PULLUP in the descriptor table so the scanner
+    // treats it correctly. (setupSwInput() handles the hardware pinMode.)
+    the_digital_pins[ThingBotTelemetrixArduino::SW_PIN].pin_mode = INPUT_PULLUP;
+    the_digital_pins[ThingBotTelemetrixArduino::SW_PIN].reporting_enabled = true;
     #endif
 }
 
