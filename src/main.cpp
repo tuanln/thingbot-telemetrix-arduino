@@ -247,7 +247,9 @@ void analog_read() {
 
 #ifdef THINGBOT_EXTENDED
 void control_dc() {
-    thingbot.controlDc(command_buffer[0], command_buffer[1]);
+    // command_buffer[1] is a two's-complement signed speed (-100..100).
+    thingbot.controlDc(command_buffer[0],
+                       tbmath::decodeSpeedByte(command_buffer[1]));
 }
 
 void control_servo() {
