@@ -18,9 +18,11 @@
           tb.setupSwInput();
       }
 
-      // Telemetrix wrapper reading command_buffer:
+      // Telemetrix wrapper reading command_buffer. The speed byte is a
+      // two's-complement signed value — decode it before dispatching:
       void control_dc() {
-          tb.controlDc(command_buffer[0], command_buffer[1]);
+          tb.controlDc(command_buffer[0],
+                       tbmath::decodeSpeedByte(command_buffer[1]));
       }
 */
 #ifndef THINGBOTTELEMETRIXARDUINO_H
@@ -28,6 +30,8 @@
 
 #include <Arduino.h>
 #include <Adafruit_PWMServoDriver.h>
+
+#include "ThingBotMotorMath.h"
 
 class ThingBotTelemetrixArduino {
 public:
@@ -56,10 +60,11 @@ public:
     // own pin_descriptor table — this just sets the hardware pinMode.
     void setupSwInput();
 
-    // Drive a DC motor. speed is interpreted by the original ThingBot
-    // protocol as a byte (0–255); the unsigned `>= 0` comparison below
-    // mirrors the original implementation. See PROTOCOL-BUG note below.
-    void controlDc(uint8_t motor, uint8_t speed);
+    // Drive a DC motor. speed is signed: -100 (full reverse) .. 100 (full
+    // forward), 0 stops. Callers decode the wire byte with
+    // tbmath::decodeSpeedByte() first. Direction/duty logic lives in
+    // ThingBotMotorMath.h and is covered by host-tests/.
+    void controlDc(uint8_t motor, int8_t speed);
 
     // Drive a servo to an angle 0..180°. Mapped to PCA9685 pulse 150..600.
     void controlServo(uint8_t servo, uint8_t angle);
@@ -99,10 +104,13 @@ private:
     static constexpr uint8_t LED_2 = 13;
 };
 
-// PROTOCOL-BUG (preserved from upstream, B2 refactor 2026-05-19):
-//   controlDc reads `speed` as uint8_t, then does `if (speed >= 0)` which
-//   is always true — the negative-direction branch is unreachable. To
-//   support reverse, change the wire format on both Arduino and Python
-//   sides to send int8_t. Track in Milestone B follow-up.
+// PROTOCOL-BUG — FIXED 2026-08-30:
+//   controlDc used to read `speed` as uint8_t and test `if (speed >= 0)`,
+//   always true for unsigned, so the reverse branch was unreachable and every
+//   omni manoeuvre needing a negative wheel (backward, strafe, rotate,
+//   diagonal) drove forward instead. The DC_WRITE speed byte is now a
+//   two's-complement int8_t, decoded via tbmath::decodeSpeedByte().
+//   Python counterpart: neoclaw.hardware.telemetrix_backend.encode_speed_byte.
+//   Forward values 0..100 are unchanged on the wire.
 
 #endif  // THINGBOTTELEMETRIXARDUINO_H

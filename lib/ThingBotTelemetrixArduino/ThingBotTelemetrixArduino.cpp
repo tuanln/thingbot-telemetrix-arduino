@@ -17,47 +17,25 @@ void ThingBotTelemetrixArduino::setupSwInput() {
     pinMode(SW_PIN, INPUT_PULLUP);
 }
 
-void ThingBotTelemetrixArduino::controlDc(uint8_t motor, uint8_t speed) {
-    // NOTE: original code declared `byte speed` then tested `if (speed >= 0)`
-    // which is always true for unsigned. The negative-direction branch is
-    // unreachable. Preserved here intentionally for behavioural parity —
-    // see PROTOCOL-BUG note in the header.
+void ThingBotTelemetrixArduino::controlDc(uint8_t motor, int8_t speed) {
+    // Direction + duty are pure logic — see ThingBotMotorMath.h (host-tested).
+    const tbmath::MotorDuty duty = tbmath::motorDuty(speed);
     switch (motor) {
         case M1:
-            if (speed >= 0) {
-                pwm_.setPWM(M1_A, 0, mapSpeedToPwm(speed));
-                pwm_.setPWM(M1_B, 0, 0);
-            } else {
-                pwm_.setPWM(M1_A, 0, 0);
-                pwm_.setPWM(M1_B, 0, mapSpeedToPwm(-speed));
-            }
+            pwm_.setPWM(M1_A, 0, duty.a);
+            pwm_.setPWM(M1_B, 0, duty.b);
             break;
         case M2:
-            if (speed >= 0) {
-                pwm_.setPWM(M2_A, 0, mapSpeedToPwm(speed));
-                pwm_.setPWM(M2_B, 0, 0);
-            } else {
-                pwm_.setPWM(M2_A, 0, 0);
-                pwm_.setPWM(M2_B, 0, mapSpeedToPwm(-speed));
-            }
+            pwm_.setPWM(M2_A, 0, duty.a);
+            pwm_.setPWM(M2_B, 0, duty.b);
             break;
         case M3:
-            if (speed >= 0) {
-                pwm_.setPWM(M3_A, 0, mapSpeedToPwm(speed));
-                pwm_.setPWM(M3_B, 0, 0);
-            } else {
-                pwm_.setPWM(M3_A, 0, 0);
-                pwm_.setPWM(M3_B, 0, mapSpeedToPwm(-speed));
-            }
+            pwm_.setPWM(M3_A, 0, duty.a);
+            pwm_.setPWM(M3_B, 0, duty.b);
             break;
         case M4:
-            if (speed >= 0) {
-                pwm_.setPWM(M4_A, 0, mapSpeedToPwm(speed));
-                pwm_.setPWM(M4_B, 0, 0);
-            } else {
-                pwm_.setPWM(M4_A, 0, 0);
-                pwm_.setPWM(M4_B, 0, mapSpeedToPwm(-speed));
-            }
+            pwm_.setPWM(M4_A, 0, duty.a);
+            pwm_.setPWM(M4_B, 0, duty.b);
             break;
     }
 }
@@ -92,7 +70,9 @@ void ThingBotTelemetrixArduino::controlLed(uint8_t led, uint8_t state) {
 }
 
 uint16_t ThingBotTelemetrixArduino::mapSpeedToPwm(int value) {
-    return (uint16_t)map(value, 0, 100, 0, 4095);
+    // Clamped in ThingBotMotorMath.h — an out-of-range value can no longer
+    // overflow the PCA9685's 12-bit duty register.
+    return tbmath::speedToDuty(value);
 }
 
 uint16_t ThingBotTelemetrixArduino::mapAngleToPwm(int angle) {
