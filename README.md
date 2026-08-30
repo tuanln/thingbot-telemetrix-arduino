@@ -52,10 +52,13 @@ Giá trị 0..100 mã hoá ra chính nó, nên chiều tiến giống hệt giao
 | Firmware | `tbmath::decodeSpeedByte` (`lib/ThingBotTelemetrixArduino/ThingBotMotorMath.h`) |
 
 > **Mạch nạp firmware trước 30/08/2026 phải nạp lại.** Bản cũ đọc byte này là `uint8_t` rồi kiểm
-> tra `if (speed >= 0)` — luôn đúng với kiểu không dấu, nên nhánh đảo chiều là mã chết. Trên mạch
-> thật, mọi thao tác cần bánh quay ngược (lùi, đi ngang, xoay tại chỗ, đi chéo) đều chạy tới thay
-> vì đúng chiều, kèm duty không xác định do giá trị âm tràn thanh ghi 12-bit của PCA9685.
-> Triệu chứng dễ bỏ sót: thử `forward()` thì vẫn bình thường.
+> tra `if (speed >= 0)` — luôn đúng với kiểu không dấu, nên nhánh đảo chiều là mã chết: firmware tự
+> nó không bao giờ lùi được, bất kể client gửi gì. Triệu chứng dễ bỏ sót: thử `forward()` thì vẫn
+> bình thường.
+>
+> Client nào tự mask số âm thành byte 0..255 còn gặp lỗi thứ hai: `map()` của Arduino không kẹp
+> dải nên 196 → 8026, vượt thanh ghi 12-bit của PCA9685 → bánh chạy tới với duty không xác định.
+> Nay đã kẹp trong `speedToDuty`.
 
 ## Sơ đồ kênh PCA9685 (ThingBot v1)
 
