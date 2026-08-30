@@ -1,5 +1,19 @@
 # thingbot-telemetrix-arduino
 
+> ### ⚠️ Đây là fork tham chiếu, không phải bản chạy
+>
+> Bản firmware chính của hệ NEO là **[`MEO-3/thingbot-telemetrix-arduino`](https://github.com/MEO-3/thingbot-telemetrix-arduino)** —
+> đó là bản khớp mã lệnh với thư viện Python `thingbot-telemetrix` (`DC_WRITE=101`…`104`), cũng là
+> thư viện mà [`ThingEdu/neo-code`](https://github.com/ThingEdu/neo-code) ghim (`TELEMETRIX_VERSION=2.2`).
+>
+> Fork này dùng mã lệnh **7/8/9/10** nên **không nói chuyện được** với thư viện đó. Giá trị của nó
+> là bản vá byte speed có dấu + bộ host-test cho phần toán chiều quay — nên port sang MEO-3, vì
+> bản MEO-3 vẫn mang đúng lỗi `byte speed` + `if (speed >= 0)` tính đến 12/08/2026.
+>
+> Một khác biệt nữa đáng biết: MEO-3 tra lệnh bằng `lookup_command` quét bảng id→hàm và trả
+> `nullptr` nếu lệnh lạ; fork này index thẳng `command_table[command]` trên bảng 11 phần tử **không
+> kiểm biên** (`src/main.cpp:137`) — gửi lệnh 101 vào đây là nhảy vào con trỏ hàm rác.
+
 Firmware Telemetrix cho mạch **ThingBot** (ESP32-C3 + PCA9685) — lớp I/O của hệ NEO.
 Máy tính (NEO One / PC) giữ toàn bộ phần "trí tuệ"; mạch này chỉ nhận lệnh qua USB Serial
 rồi xuất PWM ra động cơ, servo, còi, đèn.
